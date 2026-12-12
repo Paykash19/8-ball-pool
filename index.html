@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>8 Ball Pool</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="8 Ball">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#14181f">
+<meta name="claude:search" content="A two-player 8 ball pool game with a vertical top-down table made for phones. Drag to aim and set power, then the cue strikes the ball on its own. Players take turns on the same device. A teddy bear face sits on the table's corner. Similar to billiards games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#14181f;--fg:#f2f4f8;--mut:#8a93a3;--acc:#ffd166}
+html{scroll-padding-top:env(safe-area-inset-top,0px);height:100%}
+body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;touch-action:none;overflow:hidden}
+#hud{width:100%;max-width:480px;display:flex;justify-content:space-between;gap:8px;padding:8px 10px 2px;box-sizing:border-box}
+.p{flex:1;padding:6px 8px;border-radius:10px;background:#1f2530;font-size:13px;text-align:center;border:2px solid transparent}
+.p.on{border-color:var(--acc)}
+.p small{display:block;color:var(--mut);font-size:11px}
+.mb{display:inline-block;width:14px;height:14px;border-radius:50%;margin:1px;font-style:normal;font-size:8px;line-height:14px;font-weight:700;color:#fff;text-shadow:0 0 2px #000;text-align:center}
+#msg{font-size:14px;min-height:20px;padding:4px 10px;text-align:center;color:var(--acc)}
+canvas{width:min(calc(100vw - 56px),calc((100dvh - 200px)/2));aspect-ratio:1/2;touch-action:none;border-radius:12px}
+#row{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:0 6px;box-sizing:border-box}
+#fm{display:flex;flex-direction:column;align-items:center;gap:4px;width:34px;font-size:11px;color:var(--mut)}
+#ft{flex:none;width:22px;height:150px;touch-action:none;position:relative;border-radius:8px;background:linear-gradient(0deg,#3ddc84,#ffd166,#ff4d4d);overflow:hidden}
+#fb{position:absolute;left:0;right:0;top:0;height:100%;background:#1f2530}
+#fv{text-align:center;color:var(--fg);font-variant-numeric:tabular-nums;font-size:11px}
+#bar{display:flex;gap:6px;justify-content:center;padding:6px 0 0}
+button{background:var(--acc);border:0;border-radius:10px;padding:5px 12px;font-weight:600;margin:0;font-size:13px}
+</style></head><body>
+<div id="bar"><button id="rs">New game</button><button id="mu">🎵 on</button><button id="sd">🔊 on</button></div><div id="hud"><div class="p" id="p0">Player 1<small>-</small></div><div class="p" id="p1">Player 2<small>-</small></div></div>
+<div id="msg"></div>
+<div id="row"><div id="fm"><b id="fv">0 N</b><div id="ft"><div id="fb"></div></div></div>
+<canvas id="c" width="320" height="640"></canvas></div>
+<script>
+const C=document.getElementById('c'),x=C.getContext('2d');
+const W=320,H=640,R=9,L=30,RR=290,T=30,B=610,PR=16;
+const col=['#f5c400','#1e4fd8','#d62828','#6a1b9a','#f57c00','#2e7d32','#7b1e1e','#111'];
+const pk=[[L,T],[RR,T],[L-3,320],[RR+3,320],[L,B],[RR,B]];
+let balls,turn,groups,mode,drag,shot,over,pot,first,preOwn,dir=[0,-1],moving,lastP,pull=0,dm=0,hand=false;const AL=160;
+const grp=n=>n<8?0:1;
+function reset(){
+  balls=[{x:160,y:470,vx:0,vy:0,n:0,on:true,M:[1,0,0,0,1,0,0,0,1]}];
+  let ns=[1,2,3,4,5,6,7,9,10,11,12,13,14,15].sort(()=>Math.random()-.5);
+  ns.splice(4,0,8);
+  let k=0;
+  for(let r=0;r<5;r++)for(let i=0;i<=r;i++){
+    balls.push({x:160+(i-r/2)*(2*R+.5),y:190-r*(R*1.74+.4),vx:0,vy:0,n:ns[k++],on:true,M:[1,0,0,0,1,0,0,0,1]});
+  }
+  turn=0;hand=false;groups=[null,null];mode='aim';drag=null;shot=null;over=false;pot=[];dir=[0,-1];
+  say('Player 1: drag the stick to aim, then slide the force bar up and release to shoot');hud();
+}
+function setF(f,lock){document.getElementById('fb').style.height=(100-f)+'%';const fv=document.getElementById('fv');fv.textContent=Math.round(f)+' N';fv.style.color=lock?'var(--acc)':'var(--fg)'}
+function say(t){document.getElementById('msg').textContent=t}
+function mini(n,off){const c=col[(n>8?n-8:n)-1],bg=n>8?`linear-gradient(#fff 28%,${c} 28%,${c} 72%,#fff 72%)`:c;return `<i class="mb" style="background:${bg};${off?'opacity:.2':''}">${n}</i>`}
+function hud(){
+  for(let i=0;i<2;i++){
+    const e=document.getElementById('p'+i);
+    e.className='p'+(turn==i&&!over?' on':'');
+    const g=groups[i],gone=n=>!balls.find(b=>b.n==n).on;let h='Open table';
+    if(g!==null){const ns=g==0?[1,2,3,4,5,6,7]:[9,10,11,12,13,14,15];h=(g==0?'Solids':'Stripes')+'<br>'+ns.map(n=>mini(n,gone(n))).join('');if(ns.every(gone))h+=mini(8,false)}
+    e.querySelector('small').innerHTML=h;
+  }
+}
+function pt(e){const r=C.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}
+C.addEventListener('pointerdown',e=>{if(mode!='aim'||over)return;C.setPointerCapture(e.pointerId);drag=pt(e);lastP=drag;pull=0;{const c=balls[0],vx=drag[0]-c.x,vy=drag[1]-c.y,t=vx*dir[0]+vy*dir[1],pp=Math.abs(vx*dir[1]-vy*dir[0]);dm=hand&&Math.hypot(vx,vy)<26?4:1}if(dm!=1)setF(0,false)});
+C.addEventListener('pointermove',e=>{
+  if(!drag)return;
+  const p=pt(e),dx=p[0]-lastP[0],dy=p[1]-lastP[1];lastP=p;drag=p;
+  if(dm==4){placeCue(p);return}if(dm!=2){const c=balls[0],ax=p[0]-dx-c.x,ay=p[1]-dy-c.y,bx=p[0]-c.x,by=p[1]-c.y,m=Math.hypot(bx,by);let da=Math.atan2(ax*by-ay*bx,ax*bx+ay*by);if(m<50)da*=m/50;const a=Math.atan2(dir[1],dir[0])+da;dir=[Math.cos(a),Math.sin(a)];if(dm==3){pull=Math.max(0,Math.min(140,pull-(dx*dir[0]+dy*dir[1])));setF(pull/140*100,false)}return}
+  
+  pull=Math.max(0,Math.min(140,pull-(dx*dir[0]+dy*dir[1])));
+  setF(pull/140*100,false);
+});
+C.addEventListener('pointerup',e=>{
+  if(!drag)return;
+  const d=pull;
+  if(dm!=1&&d>14){
+    const pw=Math.min(d,140)/140;
+    preOwn=groups[turn]===null?9:balls.filter(b=>b.on&&b.n>0&&b.n!=8&&grp(b.n)==groups[turn]).length;
+    pot=[];first=null;shot={pw,gap:6+pw*50};mode='strike';setF(pw*100,true);
+  }
+  drag=null;
+});
+function placeCue(p){
+  const c=balls[0],nx=Math.max(L+R,Math.min(RR-R,p[0])),ny=Math.max(T+R,Math.min(B-R,p[1]));
+  if(balls.some(b=>b!==c&&b.on&&Math.hypot(b.x-nx,b.y-ny)<2*R+1))return;
+  if(pk.some(q=>Math.hypot(q[0]-nx,q[1]-ny)<PR+R+2))return;
+  c.x=nx;c.y=ny;
+}
+function upd(){
+  const c=balls[0],dx=c.x-drag[0],dy=c.y-drag[1],d=Math.hypot(dx,dy);
+  if(d>1)dir=[dx/d,dy/d];
+  setF(Math.min(d,140)/140*100,false);
+}
+function physics(){
+  moving=false;
+  for(let s=0;s<4;s++){
+    const lv=balls.filter(b=>b.on);
+    for(const b of lv){
+      spin(b,b.vx/4,b.vy/4);b.x+=b.vx/4;b.y+=b.vy/4;
+      if(b.x<L+R){sfx(1,Math.abs(b.vx));b.x=L+R;b.vx=Math.abs(b.vx)*.8}
+      if(b.x>RR-R){sfx(1,Math.abs(b.vx));b.x=RR-R;b.vx=-Math.abs(b.vx)*.8}
+      if(b.y<T+R){sfx(1,Math.abs(b.vy));b.y=T+R;b.vy=Math.abs(b.vy)*.8}
+      if(b.y>B-R){sfx(1,Math.abs(b.vy));b.y=B-R;b.vy=-Math.abs(b.vy)*.8}
+    }
+    for(let i=0;i<lv.length;i++)for(let j=i+1;j<lv.length;j++){
+      const a=lv[i],b=lv[j];let nx=b.x-a.x,ny=b.y-a.y,d=Math.hypot(nx,ny);
+      if(d<2*R&&d>0){
+        nx/=d;ny/=d;const o=(2*R-d)/2;
+        a.x-=nx*o;a.y-=ny*o;b.x+=nx*o;b.y+=ny*o;
+        const rel=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
+        if(rel>0){sfx(0,rel);a.vx-=rel*nx;a.vy-=rel*ny;b.vx+=rel*nx;b.vy+=rel*ny;
+          if(first===null){if(a.n==0)first=b.n;else if(b.n==0)first=a.n}}
+      }
+    }
+    for(const b of lv)for(const p of pk)if(Math.hypot(b.x-p[0],b.y-p[1])<PR){b.on=false;b.vx=b.vy=0;pot.push(b.n);sfx(2,5);break}
+  }
+  for(const b of balls){
+    if(!b.on)continue;
+    b.vx*=.988;b.vy*=.988;
+    if(Math.hypot(b.vx,b.vy)<.06)b.vx=b.vy=0;else moving=true;
+  }
+}
+function resolve(){
+  const me=groups[turn];let foul=false;
+  const cueP=pot.includes(0),p8=pot.includes(8),oth=pot.filter(n=>n>0&&n!=8);
+  if(cueP)foul=true;
+  if(first===null)foul=true;
+  else if(me===null){if(first==8)foul=true}
+  else if(preOwn>0?grp(first)!=me||first==8:first!=8)foul=true;
+  let t='';
+  if(p8){
+    const win=!foul&&me!==null&&preOwn==0;
+    over=true;mode='over';
+    say('Player '+(win?turn+1:2-turn)+' wins! '+(win?'':'(8 ball potted too early or on a foul)'));hud();
+    if(cueP)respawn();return;
+  }
+  if(me===null&&!foul&&oth.length){groups[turn]=grp(oth[0]);groups[1-turn]=1-groups[turn]}
+  const keep=!foul&&oth.some(n=>grp(n)==groups[turn]);
+  if(cueP)respawn();
+  if(!keep)turn=1-turn;
+  t=foul?'Foul! ':'';hand=foul;
+  say(t+'Player '+(turn+1)+(foul?': drag the cue ball to place it, then shoot':"'s turn"));hud();mode='aim';
+}
+function respawn(){
+  const c=balls[0];c.on=true;c.vx=c.vy=0;c.x=160;c.y=470;
+  while(balls.some(b=>b!==c&&b.on&&Math.hypot(b.x-c.x,b.y-c.y)<2*R))c.y+=2*R;
+}
+const colRGB=col.map(h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)));
+const S=2*R+4,oc=document.createElement('canvas');oc.width=oc.height=S;
+const ox=oc.getContext('2d'),img=ox.createImageData(S,S);
+function spin(b,dx,dy){
+  const d=Math.hypot(dx,dy);if(d<1e-4)return;
+  const t=d/R,kx=-dy/d,ky=dx/d,c=Math.cos(t),s=Math.sin(t),v=1-c,M=b.M;
+  const Q=[c+kx*kx*v,kx*ky*v,ky*s,kx*ky*v,c+ky*ky*v,-kx*s,-ky*s,kx*s,c],N=[];
+  for(let r=0;r<3;r++)for(let q=0;q<3;q++)N[r*3+q]=Q[r*3]*M[q]+Q[r*3+1]*M[3+q]+Q[r*3+2]*M[6+q];
+  b.M=N;
+}
+function ballR(b){
+  const M=b.M,D=img.data,st=b.n>8,base=b.n==0?[245,245,245]:colRGB[(b.n>8?b.n-8:b.n)-1];
+  for(let j=0;j<S;j++)for(let i=0;i<S;i++){
+    let u=(i+.5-S/2)/R,v=(j+.5-S/2)/R;const r2=u*u+v*v,o=(j*S+i)*4,rr=Math.sqrt(r2);
+    const al=Math.max(0,Math.min(1,(1-rr)*R*1.2+.5));
+    if(al==0){D[o+3]=0;continue}
+    let z=0;if(r2>1){u/=rr;v/=rr}else z=Math.sqrt(1-r2);
+    const q1=M[1]*u+M[4]*v+M[7]*z,q2=M[2]*u+M[5]*v+M[8]*z;
+    let c=base;
+    if(b.n==0){c=q2>.95?[200,40,40]:base}
+    else{if(st){c=[245,245,245];if(Math.abs(q1)<.5)c=base}if(Math.abs(q2)>.9)c=[245,245,245]}
+    const lit=.45+.55*Math.max(0,-.35*u-.45*v+.82*z),sp=Math.pow(Math.max(0,-.2*u-.3*v+.93*z),24)*90;
+    D[o]=Math.min(255,c[0]*lit+sp);D[o+1]=Math.min(255,c[1]*lit+sp);D[o+2]=Math.min(255,c[2]*lit+sp);D[o+3]=al*255;
+  }
+  ox.putImageData(img,0,0);x.drawImage(oc,b.x-S/2,b.y-S/2);
+  const f=Math.abs(M[8]);
+  if(b.n>0&&f>.6){
+    const sg=M[8]>=0?1:-1;
+    x.save();x.globalAlpha=f*f;x.fillStyle='#000';x.font='bold 6px sans-serif';x.textAlign='center';x.textBaseline='middle';
+    x.fillText(b.n,b.x+sg*M[2]*R,b.y+sg*M[5]*R+.5);x.restore();
+  }
+}
+function teddy(cx,cy,r){
+  x.fillStyle='#b9814f';
+  for(const s of[-1,1]){x.beginPath();x.arc(cx+s*r*.75,cy-r*.75,r*.42,0,7);x.fill()}
+  x.fillStyle='#e8b98a';
+  for(const s of[-1,1]){x.beginPath();x.arc(cx+s*r*.75,cy-r*.75,r*.2,0,7);x.fill()}
+  x.fillStyle='#c8925c';x.beginPath();x.arc(cx,cy,r,0,7);x.fill();
+  x.fillStyle='#f0d2ae';x.beginPath();x.ellipse(cx,cy+r*.32,r*.45,r*.34,0,0,7);x.fill();
+  x.fillStyle='#2b1a10';
+  for(const s of[-1,1]){x.beginPath();x.arc(cx+s*r*.36,cy-r*.15,r*.12,0,7);x.fill()}
+  x.beginPath();x.ellipse(cx,cy+r*.15,r*.16,r*.11,0,0,7);x.fill();
+  x.strokeStyle='#2b1a10';x.lineWidth=1;x.beginPath();x.arc(cx,cy+r*.3,r*.14,.2,Math.PI-.2);x.stroke();
+  x.fillStyle='#ff9aa8';
+  for(const s of[-1,1]){x.beginPath();x.arc(cx+s*r*.6,cy+r*.15,r*.12,0,7);x.fill()}
+}
+function ball(b){
+  x.save();x.beginPath();x.arc(b.x,b.y,R,0,7);x.clip();
+  if(b.n==0){x.fillStyle='#fff';x.fillRect(b.x-R,b.y-R,2*R,2*R)}
+  else{
+    const c=col[(b.n>8?b.n-8:b.n)-1];
+    x.fillStyle=b.n>8?'#fff':c;x.fillRect(b.x-R,b.y-R,2*R,2*R);
+    if(b.n>8){x.fillStyle=c;x.fillRect(b.x-R,b.y-4.5,2*R,9)}
+    x.fillStyle='#fff';x.beginPath();x.arc(b.x,b.y,4,0,7);x.fill();
+    x.fillStyle='#000';x.font='bold 6px sans-serif';x.textAlign='center';x.textBaseline='middle';x.fillText(b.n,b.x,b.y+.5);
+  }
+  const g=x.createRadialGradient(b.x-3,b.y-3,1,b.x,b.y,R);
+  g.addColorStop(0,'rgba(255,255,255,.55)');g.addColorStop(.5,'rgba(255,255,255,0)');g.addColorStop(1,'rgba(0,0,0,.3)');
+  x.fillStyle=g;x.fillRect(b.x-R,b.y-R,2*R,2*R);
+  x.restore();
+}
+function draw(){
+  x.clearRect(0,0,W,H);
+  x.fillStyle='#5a3417';x.beginPath();x.roundRect(0,0,W,H,16);x.fill();
+  x.fillStyle='#0f7a4a';x.fillRect(L,T,RR-L,B-T);
+  x.strokeStyle='rgba(255,255,255,.15)';x.lineWidth=1;
+  x.beginPath();x.moveTo(L,470);x.lineTo(RR,470);x.stroke();
+  teddy(13,13,12);
+  x.font='18px sans-serif';x.textAlign='center';x.textBaseline='middle';
+  x.fillText('🎱',307,14);x.fillText('🍀',13,627);x.fillText('🏆',307,627);
+  x.fillStyle='#0a0a0a';
+  for(const p of pk){x.beginPath();x.arc(p[0],p[1],PR,0,7);x.fill()}
+  for(const b of balls)if(b.on)ballR(b);
+  if(hand&&balls[0].on){x.strokeStyle='#ffd166';x.lineWidth=2;x.setLineDash([3,3]);x.beginPath();x.arc(balls[0].x,balls[0].y,R+6,0,7);x.stroke();x.setLineDash([])}
+  const c=balls[0];
+  if(c.on&&(mode=='aim'||mode=='strike')){
+    let gap=mode=='strike'?shot.gap:(fd?4+pull*.36:6);
+    if(mode=='aim'){
+      x.setLineDash([4,5]);x.strokeStyle='rgba(255,255,255,.55)';x.lineWidth=1.5;
+      x.beginPath();x.moveTo(c.x+dir[0]*R,c.y+dir[1]*R);x.lineTo(c.x+dir[0]*AL,c.y+dir[1]*AL);x.stroke();x.setLineDash([]);x.strokeStyle='#fff';x.lineWidth=2;x.beginPath();x.arc(c.x+dir[0]*AL,c.y+dir[1]*AL,5,0,7);x.stroke();x.fillStyle='rgba(255,255,255,.25)';x.fill();
+    }
+    const o=R+2+gap,tx=c.x-dir[0]*o,ty=c.y-dir[1]*o,len=210;
+    const ex=tx-dir[0]*len,ey=ty-dir[1]*len;
+    x.lineCap='round';
+    x.strokeStyle='#e7c48b';x.lineWidth=4;x.beginPath();x.moveTo(tx,ty);x.lineTo(ex,ey);x.stroke();
+    x.strokeStyle='#3a2212';x.lineWidth=6;x.beginPath();x.moveTo(tx-dir[0]*140,ty-dir[1]*140);x.lineTo(ex,ey);x.stroke();
+    x.strokeStyle='#6ab0ff';x.lineWidth=4;x.beginPath();x.moveTo(tx,ty);x.lineTo(tx-dir[0]*4,ty-dir[1]*4);x.stroke();
+    x.lineCap='butt';
+  }
+}
+function loop(){
+  if(mode=='strike'){
+    shot.gap-=7;
+    if(shot.gap<=0){
+      const sp=shot.pw*17+1,c=balls[0];
+      c.vx=dir[0]*sp;c.vy=dir[1]*sp;mode='roll';hand=false;sfx(3,shot.pw*10);
+    }
+  }else if(mode=='roll'){
+    physics();
+    if(!moving)resolve();
+  }
+  draw();requestAnimationFrame(loop);
+}
+let fd=false;const ft=document.getElementById('ft');
+function barSet(e){const r=ft.getBoundingClientRect(),f=Math.max(0,Math.min(1,(r.bottom-e.clientY)/r.height));pull=f*140;setF(f*100,false)}
+ft.addEventListener('pointerdown',e=>{if(mode!='aim'||over)return;ft.setPointerCapture(e.pointerId);fd=true;barSet(e)});
+ft.addEventListener('pointermove',e=>{if(fd)barSet(e)});
+ft.addEventListener('pointercancel',()=>{fd=false;pull=0;setF(0,false)});
+ft.addEventListener('pointerup',()=>{
+  if(!fd)return;fd=false;
+  if(pull>14){
+    const pw=Math.min(pull,140)/140;
+    preOwn=groups[turn]===null?9:balls.filter(b=>b.on&&b.n>0&&b.n!=8&&grp(b.n)==groups[turn]).length;
+    pot=[];first=null;shot={pw,gap:6+pw*50};mode='strike';setF(pw*100,true);
+  }else{pull=0;setF(0,false)}
+});
+document.getElementById('rs').onclick=reset;
+if(!CanvasRenderingContext2D.prototype.roundRect)CanvasRenderingContext2D.prototype.roundRect=function(a,b,w,h){this.rect(a,b,w,h)};
+let ac,mg,sg,nbuf,sn=true,mon=true,mi=0,nt=0;
+const mel=[76,79,81,79,76,72,74,-1,76,79,81,84,81,79,76,-1,77,81,84,81,77,76,74,-1,74,77,79,77,74,71,72,-1],bass=[48,45,41,43],pads=[[60,64,67],[57,60,64],[53,57,60],[55,59,62]];
+const FQ=m=>440*Math.pow(2,(m-69)/12);
+function tone(f,t,d,ty,v){const o=ac.createOscillator(),g=ac.createGain();o.type=ty;o.frequency.value=f;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.03);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(mg);o.start(t);o.stop(t+d+.05)}
+function sched(){
+  while(nt<ac.currentTime+.5){
+    const s=mi%32,ch=Math.floor(s/8);
+    if(mel[s]>0)tone(FQ(mel[s]),nt,.6,'triangle',.11);
+    if(s%8==0){tone(FQ(bass[ch]),nt,2.3,'sine',.16);pads[ch].forEach(n=>tone(FQ(n),nt,2.4,'sine',.04))}
+    if(s%4==2)tone(FQ(bass[ch]+12),nt,.3,'sine',.05);
+    nt+=.3;mi++;
+  }
+}
+function startAudio(){
+  try{
+    if(!ac){ac=new(window.AudioContext||window.webkitAudioContext)();mg=ac.createGain();mg.gain.value=mon?.8:0;mg.connect(ac.destination);sg=ac.createGain();sg.gain.value=.9;sg.connect(ac.destination);nbuf=ac.createBuffer(1,ac.sampleRate*.3,ac.sampleRate);{const d=nbuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}nt=ac.currentTime+.1;setInterval(sched,150)}
+    if(ac.state=='suspended')ac.resume();
+  }catch(e){}
+}
+document.addEventListener('pointerdown',startAudio);
+function nz(t,d,v,f){const s=ac.createBufferSource();s.buffer=nbuf;const fl=ac.createBiquadFilter();fl.type='bandpass';fl.frequency.value=f;const g=ac.createGain();g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);s.connect(fl);fl.connect(g);g.connect(sg);s.start(t);s.stop(t+d)}
+function pg(f,t,d,v,ty){const o=ac.createOscillator(),g=ac.createGain();o.type=ty||'sine';o.frequency.setValueAtTime(f,t);o.frequency.exponentialRampToValueAtTime(f*.5,t+d);g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(sg);o.start(t);o.stop(t+d)}
+function sfx(k,v){
+  if(!sn||!ac||ac.state!='running')return;
+  const t=ac.currentTime;if(t-(sfx.l[k]||0)<.04)return;sfx.l[k]=t;v=Math.min(1,v/10);
+  if(k==0){nz(t,.05,.5*v+.1,3500);pg(1400+Math.random()*500,t,.07,.25*v+.05)}
+  else if(k==1){nz(t,.12,.4*v+.05,300);pg(120,t,.12,.3*v+.05)}
+  else if(k==2){pg(300,t,.25,.35);pg(180,t+.12,.2,.3);nz(t+.05,.15,.2,800)}
+  else{nz(t,.04,.8*v+.2,2200);pg(200,t,.09,.4*v+.1,'triangle')}
+}
+sfx.l={};
+document.getElementById('sd').onclick=()=>{sn=!sn;document.getElementById('sd').textContent='🔊 '+(sn?'on':'off')};
+document.getElementById('mu').onclick=()=>{mon=!mon;if(mg)mg.gain.value=mon?.8:0;document.getElementById('mu').textContent='🎵 '+(mon?'on':'off')};
+try{const ic=document.createElement('canvas');ic.width=ic.height=180;const g=ic.getContext('2d');g.fillStyle='#0f7a4a';g.fillRect(0,0,180,180);g.font='110px sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('🎱',90,98);const l=document.createElement('link');l.rel='apple-touch-icon';l.href=ic.toDataURL('image/png');document.head.appendChild(l)}catch(e){}
+reset();loop();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script></body></html>
